@@ -802,7 +802,14 @@ const Room = (() => {
   };
   const LETTER_LINES = 20, LETTER_W = 62;
   const mod = (a, n) => ((a % n) + n) % n;
-  const rgb = (r, g, b) => "rgb(" + (Math.max(0, Math.min(255, r)) | 0) + "," + (Math.max(0, Math.min(255, g)) | 0) + "," + (Math.max(0, Math.min(255, b)) | 0) + ")";
+  const _rc = new Map();
+  const rgb = (r, g, b) => {
+    r = r < 0 ? 0 : r > 255 ? 255 : r; g = g < 0 ? 0 : g > 255 ? 255 : g; b = b < 0 ? 0 : b > 255 ? 255 : b;
+    const k = ((r >> 2) << 16) | ((g >> 2) << 8) | (b >> 2);
+    let v = _rc.get(k);
+    if (v === undefined) { v = "rgb(" + ((r >> 2) << 2) + "," + ((g >> 2) << 2) + "," + ((b >> 2) << 2) + ")"; _rc.set(k, v); }
+    return v;
+  };
 
   // ---- sprites: trineo, renos, Julisa
   const SLEIGH = sprite([
@@ -2034,7 +2041,7 @@ const Room = (() => {
   let pending = false;
   function resize() {
     if (!canvas) return;
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    dpr = Math.min(window.devicePixelRatio || 1, X.touch ? 1.5 : 2);
     vw = window.innerWidth; vh = window.innerHeight;
     canvas.width = Math.floor(vw * dpr); canvas.height = Math.floor(vh * dpr);
     rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2137,13 +2144,25 @@ const Room = (() => {
     c.font = "bold " + fs + 'px "Courier New", monospace';
     c.textAlign = "center";
     c.textBaseline = "middle";
+    let cur = null;
+    const setF = (v) => { if (v !== cur) { c.fillStyle = v; cur = v; } };
+    const dis = prog < 1 || X.fade > 0;
+    const vis = (x, y) => !((prog < 1 && hash(x, y, 7) > prog * 1.1) || (X.fade > 0 && hash(x, y, 13) < X.fade));
     for (let y = 0; y < H; y++) {
-      for (let x = 0; x < W; x++) {
-        if (prog < 1 && hash(x, y, 7) > prog * 1.1) continue;
-        if (X.fade > 0 && hash(x, y, 13) < X.fade) continue;
+      // fondos: se fusionan tramos contiguos del mismo color
+      let rs = -1, rc = null;
+      for (let x = 0; x <= W; x++) {
         const i = y * W + x;
-        if (bg[i]) { c.fillStyle = bg[i]; c.fillRect(ox + x * cwid, oy + y * chei, cwid + 0.6, chei + 0.6); }
-        if (ch[i] !== " " && fg[i]) { c.fillStyle = fg[i]; c.fillText(ch[i], ox + x * cwid + cwid / 2, oy + y * chei + chei / 2); }
+        const col = x < W && (!dis || vis(x, y)) ? bg[i] : null;
+        if (col !== rc) {
+          if (rc) { setF(rc); c.fillRect(ox + rs * cwid, oy + y * chei, (x - rs) * cwid + 0.6, chei + 0.6); }
+          rs = x; rc = col;
+        }
+      }
+      for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        if (ch[i] === " " || !fg[i] || (dis && !vis(x, y))) continue;
+        setF(fg[i]); c.fillText(ch[i], ox + x * cwid + cwid / 2, oy + y * chei + chei / 2);
       }
     }
     if (X.touch) drawTouchUI(c); else PX.length = 0;
@@ -2262,12 +2281,15 @@ const Room = (() => {
   function init(el) {
     canvas = el; rctx = canvas.getContext("2d");
     X.touch = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
-    canvas.addEventListener("click", (e) => {
+    let lastTap = 0;
+    const tap = (e) => {
       const hp = hitPx(e);
       if (hp) { if (hp.id === "snd" || hp.id === "menu") press(hp.id); return; }
       const b = hitButton(e);
       if (b) press(b.id); else advance();
-    });
+    };
+    canvas.addEventListener("click", (e) => { if (performance.now() - lastTap < 500) return; tap(e); });
+    const down = {};
     canvas.addEventListener("mousemove", (e) => {
       const b = hitButton(e);
       X.hover = b ? b.id : null;
@@ -2307,6 +2329,12 @@ const Room = (() => {
       if (e.pointerType === "touch" || e.pointerType === "pen") X.touch = true;
       const h = hitPx(e);
       if (h && h.id.indexOf("vk_") === 0) { X.held[h.id] = true; ptr[e.pointerId] = h.id; e.preventDefault(); try { canvas.setPointerCapture(e.pointerId); } catch (er) { /* nada */ } }
+    });
+    canvas.addEventListener("pointerdown", (e) => { if (e.pointerType !== "mouse") down[e.pointerId] = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+    canvas.addEventListener("pointerup", (e) => {
+      const d = down[e.pointerId]; delete down[e.pointerId];
+      if (!d || ptr[e.pointerId] || S.mode === "closed") return;
+      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 28 && performance.now() - d.t < 900) { lastTap = performance.now(); tap(e); }
     });
     const relVk = (e) => { const id = ptr[e.pointerId]; if (id) { delete X.held[id]; delete ptr[e.pointerId]; } };
     window.addEventListener("pointerup", relVk); window.addEventListener("pointercancel", relVk);
