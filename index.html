@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Navidad ASCII 3D</title>
+    <link rel="stylesheet" href="style.css" />
+</head>
+
+<body>
+    <canvas id="scene"></canvas>
+    <canvas id="room" class="hidden"></canvas>
+
+    <div id="star-hint" class="hidden">[ * Toca la estrella de la copa para entrar * ]</div>
+
+    <!-- Orden importante: guion -> habitacion -> arbol -->
+    <script src="historia.js"></script>
+    <script src="room.js"></script>
+    <script src="script.js"></script>
+</body>
+
+</html>
