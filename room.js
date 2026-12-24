@@ -798,7 +798,7 @@ const Room = (() => {
     fade: 0, buttons: [], hover: null, tt: 0, txt: null,
     picks: [], sel: -1, found: false, sx: 34,
     boxP: 0, opening: false, pages: [], cpage: 0, ctyped: 0, bursted: 0,
-    held: {}, touch: false, ckToast: null,
+    held: {}, touch: false, ckToast: null, rot: false, rotPref: false,
   };
   const LETTER_LINES = 20, LETTER_W = 62;
   const mod = (a, n) => ((a % n) + n) % n;
@@ -1257,6 +1257,19 @@ const Room = (() => {
       playing: () => !!a && !a.paused && !failed,
     };
   })();
+  const fsOK = () => { const el = document.documentElement; return !!(el.requestFullscreen || el.webkitRequestFullscreen); };
+  const inFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+  function toggleFs() {
+    const d = document, el = d.documentElement;
+    try {
+      if (inFs()) { (d.exitFullscreen || d.webkitExitFullscreen).call(d); try { screen.orientation.unlock(); } catch (e) { /* nada */ } }
+      else {
+        const rq = el.requestFullscreen || el.webkitRequestFullscreen; if (!rq) return;
+        const lock = () => { try { const p = screen.orientation.lock("landscape"); if (p && p.catch) p.catch(() => {}); } catch (e) { /* nada */ } };
+        const pr = rq.call(el); if (pr && pr.then) pr.then(lock).catch(() => {}); else lock();
+      }
+    } catch (e) { /* nada */ }
+  }
   function toggleSound() { const on = Snd.toggle(); Song.mute(!on); }
 
   const FIREW = { rockets: [], parts: [], flashes: [], timer: 0 };
@@ -1910,6 +1923,8 @@ const Room = (() => {
     if (id === "ckfree") { beginFlight(true); return; }
     if (id === "cknew") { startStory(); return; }
     if (id === "menu") { setMode("menu"); S.p = 1; return; }
+    if (id === "fs") { toggleFs(); return; }
+    if (id === "rot") { X.rotPref = !X.rotPref; try { localStorage.setItem("navidad_rot", X.rotPref ? "1" : "0"); } catch (er) { /* nada */ } resize(); return; }
     if (id === "subir") { beginFlight(false); return; }
     if (id.indexOf("lugar") === 0 && S.mode === "busqueda" && !X.found) {
       const i = +id.slice(5), L = ((HISTORIA.busqueda || {}).lugares || [])[i];
@@ -2042,9 +2057,13 @@ const Room = (() => {
   function resize() {
     if (!canvas) return;
     dpr = Math.min(window.devicePixelRatio || 1, X.touch ? 1.5 : 2);
-    vw = window.innerWidth; vh = window.innerHeight;
-    canvas.width = Math.floor(vw * dpr); canvas.height = Math.floor(vh * dpr);
-    rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const iw = window.innerWidth, ih = window.innerHeight;
+    X.rot = !!(X.touch && X.rotPref && ih > iw * 1.05);
+    vw = X.rot ? ih : iw; vh = X.rot ? iw : ih; // medidas "logicas" del juego (si se gira, se intercambian)
+    // tamano real en px (no 100vh: en el celular 100vh es mas alto que lo visible y recortaba los subtitulos)
+    canvas.style.width = iw + "px"; canvas.style.height = ih + "px";
+    canvas.width = Math.floor(iw * dpr); canvas.height = Math.floor(ih * dpr);
+    if (X.rot) rctx.setTransform(0, dpr, -dpr, 0, iw * dpr, 0); else rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     fs = Math.min(vw / (W * 0.6), vh / H);
     rctx.font = "bold " + fs + 'px "Courier New", monospace';
     cwid = rctx.measureText("M").width || fs * 0.6;
@@ -2071,16 +2090,36 @@ const Room = (() => {
     };
     const top = oy + 6;
     if (S.mode !== "in" && S.mode !== "closed") {
+      const top = oy + 6, gap = 6;
+      let x = ox + W * cwid - sz - 6;
       // bocinita (mute)
-      const x = ox + W * cwid - sz - 6, cx = x + sz / 2, cy = top + sz / 2, s = sz * 0.5;
-      iconBtn("snd", x, top);
-      c.fillStyle = GOLD; c.strokeStyle = GOLD; c.lineWidth = 2; c.lineCap = "round";
-      c.beginPath(); c.moveTo(cx - s * 0.55, cy - s * 0.2); c.lineTo(cx - s * 0.25, cy - s * 0.2); c.lineTo(cx + s * 0.05, cy - s * 0.5); c.lineTo(cx + s * 0.05, cy + s * 0.5); c.lineTo(cx - s * 0.25, cy + s * 0.2); c.lineTo(cx - s * 0.55, cy + s * 0.2); c.closePath(); c.fill();
-      if (Snd.on()) {
-        c.beginPath(); c.arc(cx + s * 0.05, cy, s * 0.3, -0.85, 0.85); c.stroke();
-        c.beginPath(); c.arc(cx + s * 0.05, cy, s * 0.58, -0.85, 0.85); c.stroke();
-      } else {
-        c.beginPath(); c.moveTo(cx + s * 0.3, cy - s * 0.25); c.lineTo(cx + s * 0.8, cy + s * 0.25); c.moveTo(cx + s * 0.8, cy - s * 0.25); c.lineTo(cx + s * 0.3, cy + s * 0.25); c.stroke();
+      { const cx = x + sz / 2, cy = top + sz / 2, s = sz * 0.5;
+        iconBtn("snd", x, top);
+        c.fillStyle = GOLD; c.strokeStyle = GOLD; c.lineWidth = 2; c.lineCap = "round";
+        c.beginPath(); c.moveTo(cx - s * 0.55, cy - s * 0.2); c.lineTo(cx - s * 0.25, cy - s * 0.2); c.lineTo(cx + s * 0.05, cy - s * 0.5); c.lineTo(cx + s * 0.05, cy + s * 0.5); c.lineTo(cx - s * 0.25, cy + s * 0.2); c.lineTo(cx - s * 0.55, cy + s * 0.2); c.closePath(); c.fill();
+        if (Snd.on()) {
+          c.beginPath(); c.arc(cx + s * 0.05, cy, s * 0.3, -0.85, 0.85); c.stroke();
+          c.beginPath(); c.arc(cx + s * 0.05, cy, s * 0.58, -0.85, 0.85); c.stroke();
+        } else {
+          c.beginPath(); c.moveTo(cx + s * 0.3, cy - s * 0.25); c.lineTo(cx + s * 0.8, cy + s * 0.25); c.moveTo(cx + s * 0.8, cy - s * 0.25); c.lineTo(cx + s * 0.3, cy + s * 0.25); c.stroke();
+        } }
+      // pantalla completa
+      if (fsOK()) {
+        x -= sz + gap; iconBtn("fs", x, top);
+        const cx = x + sz / 2, cy = top + sz / 2, k = sz * 0.22, l = sz * 0.12, o = inFs() ? -1 : 1;
+        c.strokeStyle = GOLD; c.lineWidth = 2; c.lineCap = "round"; c.lineJoin = "round";
+        [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach((q) => {
+          const px = cx + q[0] * k, py = cy + q[1] * k;
+          c.beginPath(); c.moveTo(px - q[0] * l * o, py); c.lineTo(px, py); c.lineTo(px, py - q[1] * l * o); c.stroke();
+        });
+      }
+      // girar la historia (solo con el telefono en vertical)
+      if (window.innerHeight > window.innerWidth * 1.05) {
+        x -= sz + gap; iconBtn("rot", x, top);
+        const cx = x + sz / 2, cy = top + sz / 2, rr = sz * 0.24;
+        c.strokeStyle = GOLD; c.fillStyle = GOLD; c.lineWidth = 2; c.lineCap = "round";
+        c.beginPath(); c.arc(cx, cy, rr, 0.5, 2 * Math.PI - 0.9); c.stroke();
+        tri(c, cx + rr * Math.cos(0.5), cy + rr * Math.sin(0.5), sz * 0.12, 2);
       }
       // menu (3 lineas)
       if (S.mode !== "menu") {
@@ -2123,8 +2162,14 @@ const Room = (() => {
     rb("vk_cl", ry, "SUBIR", 0); rb("vk_dv", ry + bh + 14, "BAJAR", 2);
     c.font = "bold " + fs + 'px "Courier New", monospace'; c.textAlign = "center"; c.textBaseline = "middle";
   }
+  // Posicion del toque en coordenadas del juego (corrige escala del canvas y giro)
+  function loc(e) {
+    const rc = canvas.getBoundingClientRect(), iw = window.innerWidth, ih = window.innerHeight;
+    const dx = (e.clientX - rc.left) * (iw / (rc.width || iw)), dy = (e.clientY - rc.top) * (ih / (rc.height || ih));
+    return X.rot ? { x: dy, y: iw - dx } : { x: dx, y: dy };
+  }
   function hitPx(e) {
-    const rc = canvas.getBoundingClientRect(), x = e.clientX - rc.left, y = e.clientY - rc.top;
+    const q = loc(e), x = q.x, y = q.y;
     for (let i = PX.length - 1; i >= 0; i--) {
       const p = PX[i];
       if (x < p.x || y < p.y || x > p.x + p.w || y > p.y + p.h) continue;
@@ -2136,7 +2181,7 @@ const Room = (() => {
   function draw() {
     const c = rctx;
     oy = (X.touch && S.mode === "vuelo" && vh - chei * H >= 150) ? 0 : oyC;
-    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (X.rot) c.setTransform(0, dpr, -dpr, 0, window.innerWidth * dpr, 0); else c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.clearRect(0, 0, vw, vh);
     const prog = S.mode === "in" ? S.p : 1;
     c.fillStyle = "rgba(11,7,16," + Math.min(1, prog * 1.6) + ")";
@@ -2257,12 +2302,12 @@ const Room = (() => {
     if (S.onClose) S.onClose();
   }
   function cellOf(e) {
-    const r = canvas.getBoundingClientRect();
-    return { gx: Math.floor((e.clientX - r.left - ox) / cwid), gy: Math.floor((e.clientY - r.top - oy) / chei) };
+    const q = loc(e);
+    return { gx: Math.floor((q.x - ox) / cwid), gy: Math.floor((q.y - oy) / chei) };
   }
   function hitButton(e) {
     if (X.touch) { // zonas de toque de al menos 44px
-      const r = canvas.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+      const q = loc(e), px = q.x, py = q.y;
       let best = null, bd = 1e9;
       for (const b of X.buttons) {
         let x0 = ox + b.x0 * cwid, x1 = ox + (b.x1 + 1) * cwid, y0 = oy + b.y0 * chei, y1 = oy + (b.y1 + 1) * chei;
@@ -2284,7 +2329,7 @@ const Room = (() => {
     let lastTap = 0;
     const tap = (e) => {
       const hp = hitPx(e);
-      if (hp) { if (hp.id === "snd" || hp.id === "menu") press(hp.id); return; }
+      if (hp) { if (hp.id.indexOf("vk_") !== 0) press(hp.id); return; }
       const b = hitButton(e);
       if (b) press(b.id); else advance();
     };
@@ -2338,7 +2383,11 @@ const Room = (() => {
     });
     const relVk = (e) => { const id = ptr[e.pointerId]; if (id) { delete X.held[id]; delete ptr[e.pointerId]; } };
     window.addEventListener("pointerup", relVk); window.addEventListener("pointercancel", relVk);
+    try { X.rotPref = localStorage.getItem("navidad_rot") === "1"; } catch (er) { /* nada */ }
     window.addEventListener("resize", resize);
+    window.addEventListener("orientationchange", () => setTimeout(resize, 150));
+    ["fullscreenchange", "webkitfullscreenchange"].forEach((n) => document.addEventListener(n, () => setTimeout(resize, 100)));
+    if (window.visualViewport) window.visualViewport.addEventListener("resize", resize);
     resize();
     // Musica desde el primer momento: el navegador solo permite audio tras un toque, asi que se
     // intenta de inmediato y, si queda en espera, cualquier toque/tecla la arranca.
@@ -2355,6 +2404,6 @@ const Room = (() => {
     init, open, close, resize,
     isOpen: () => S.mode !== "closed",
     isFull: () => S.mode !== "closed" && !(S.mode === "in" && S.p < 1),
-    _test: { Song, FIREW, beginFinal, beginLetter, Snd, S, X, build, update, grid: () => ({ ch, W, H }), advance, press, keyAdvance, buildBeats, buildMission, beats: () => beats, enc: () => encBeats, setMode, beginTrineo, beginSearch, V, ck, gotoCk, beginFlight, startStory, LM, HM, TM, buildCity, PX },
+    _test: { Song, FIREW, beginFinal, beginLetter, Snd, S, X, build, update, grid: () => ({ ch, W, H }), advance, press, keyAdvance, buildBeats, buildMission, beats: () => beats, enc: () => encBeats, setMode, beginTrineo, beginSearch, V, ck, gotoCk, beginFlight, startStory, LM, HM, TM, buildCity, PX, resize, geo: () => ({ ox, oy, cwid, chei, vw, vh }) },
   };
 })();
