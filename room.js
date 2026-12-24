@@ -550,6 +550,7 @@ const Room = (() => {
     const b = currentBeat();
     if (!b) return;
     const who = speakerInfo(b.quien);
+    if (X.touch) { ovlSubmit("dock", { who, lines: b.lines.map((l) => ({ text: l, style: "body" })), typed: S.typed, col: b.quien === "narrador" ? "#c9b8a0" : "#f4f1ea", done: !isTyping(), arrow: true }); return; }
     box(BOX.x0, BOX.y0, BOX.x1, BOX.y1, "#e0b44a", "#0b0710", who.nombre, who.color);
     let remaining = Math.floor(S.typed);
     let cur = null;
@@ -567,6 +568,7 @@ const Room = (() => {
   }
   function drawMission(t) {
     const L = missionLines;
+    if (X.touch) { ovlSubmit("paper", { lines: L, typed: S.misionTyped, paper: "#d8c394", done: S.misionTyped >= missionTotal, hintDone: "toca para ACEPTAR LA MISION" }); return; }
     const cw = 68, h = L.length + 4;
     const x0 = Math.floor((W - cw) / 2), y0 = Math.max(1, Math.floor((H - 1 - h) / 2));
     const paper = "#d8c394", ink = "#3b2a15";
@@ -798,7 +800,7 @@ const Room = (() => {
     fade: 0, buttons: [], hover: null, tt: 0, txt: null,
     picks: [], sel: -1, found: false, sx: 34,
     boxP: 0, opening: false, pages: [], cpage: 0, ctyped: 0, bursted: 0,
-    held: {}, touch: false, ckToast: null, rot: false, rotPref: false,
+    held: {}, touch: false, ckToast: null, rot: false, rotPref: false, ovl: null, panel: null, dockHide: false,
   };
   const LETTER_LINES = 20, LETTER_W = 62;
   const mod = (a, n) => ((a % n) + n) % n;
@@ -963,6 +965,11 @@ const Room = (() => {
   function drawTextBox(t, hint) {
     const tx = X.txt;
     if (!tx) return;
+    if (X.touch) {
+      const sub = hint && /subir/.test(hint.text || "");
+      ovlSubmit("dock", { who: tx.who, lines: tx.lines.map((l) => ({ text: l, style: "body" })), typed: S.typed, done: S.typed >= tx.len, arrow: !!(hint && hint.arrow), hintDone: sub ? "toca para subir al trineo" : undefined });
+      return;
+    }
     box(BOX.x0, BOX.y0, BOX.x1, BOX.y1, "#e0b44a", "#0b0710", tx.who.nombre, tx.who.color);
     let remaining = Math.floor(S.typed), cur = null;
     for (let li = 0; li < tx.lines.length; li++) {
@@ -1441,6 +1448,12 @@ const Room = (() => {
   function drawLetter(t) {
     glowBg(t, 0.9);
     const pg = X.pages[X.cpage] || { lines: [], total: 0 };
+    if (X.touch) {
+      const done = X.ctyped >= pg.total, last = X.cpage >= X.pages.length - 1;
+      const bts = !done ? null : !last ? [{ id: "sig", label: "SIGUIENTE  >", good: true }] : [{ id: "otra", label: "VER DE NUEVO" }, { id: "fin", label: "CONTINUAR  >", good: true }];
+      ovlSubmit("paper", { lines: pg.lines, typed: X.ctyped, paper: "#f1e4c0", done, buttons: bts, foot: "pag " + (X.cpage + 1) + "/" + X.pages.length, hintDone: "" });
+      return;
+    }
     const cwd = 70, h = LETTER_LINES + 4, x0 = Math.floor((W - cwd) / 2), y0 = 2;
     const paper = "#f1e4c0", ink = "#3b2a15";
     for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + cwd; x++) put(x, y, " ", ink, paper);
@@ -1878,6 +1891,7 @@ const Room = (() => {
   }
   function drawToast() {
     const tx = V.toast; if (!tx) return;
+    if (X.touch) { ovlSubmit("float", { who: tx.who, lines: tx.lines.map((l) => ({ text: l, style: "body" })), typed: V.ttyped, done: V.ttyped >= tx.len, hintTyping: "", hintDone: "" }); return; }
     box(24, 29, 79, 33, "#e0b44a", "#0b0710", tx.who.nombre, tx.who.color);
     let rem = Math.floor(V.ttyped);
     for (let li = 0; li < tx.lines.length; li++) {
@@ -2013,6 +2027,7 @@ const Room = (() => {
   function build(t) {
     clearGrid();
     X.buttons = [];
+    X.ovl = null;
     const m = S.mode;
     if (m === "menu") drawMenu(t);
     else if (m === "vuelo") drawVuelo(t);
@@ -2051,7 +2066,7 @@ const Room = (() => {
   }
 
   // ---------------------------------------------------------------- render
-  let canvas = null, rctx = null, vw = 0, vh = 0, dpr = 1, fs = 16, cwid = 10, chei = 16, ox = 0, oy = 0, oyC = 0;
+  let canvas = null, rctx = null, vw = 0, vh = 0, dpr = 1, fs = 16, cwid = 10, chei = 16, ox = 0, oy = 0;
   const PX = []; // zonas tactiles en pixeles (iconos y mando)
   let pending = false;
   function resize() {
@@ -2064,12 +2079,129 @@ const Room = (() => {
     canvas.style.width = iw + "px"; canvas.style.height = ih + "px";
     canvas.width = Math.floor(iw * dpr); canvas.height = Math.floor(ih * dpr);
     if (X.rot) rctx.setTransform(0, dpr, -dpr, 0, iw * dpr, 0); else rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    fs = Math.min(vw / (W * 0.6), vh / H);
-    rctx.font = "bold " + fs + 'px "Courier New", monospace';
+    layout(true);
+  }
+  // Calcula tamano de la rejilla. En el celular, cuando hay texto de historia, la rejilla se encoge y el texto se
+  // dibuja aparte (X.ovl) con letra grande real, en un panel debajo (vertical) o abajo (horizontal).
+  let lkey = "";
+  function layout(force) {
+    if (!canvas) return;
+    const o = X.touch ? X.ovl : null, kind = o ? o.kind : "";
+    const key = vw + "|" + vh + "|" + kind + "|" + (X.touch ? 1 : 0) + "|" + (S.mode === "vuelo" ? 1 : 0);
+    if (!force && key === lkey) return;
+    lkey = key;
+    const F = (f) => "bold " + f + 'px "Courier New", monospace';
+    const fit = (f0) => { rctx.font = F(f0); const cw = rctx.measureText("M").width || f0 * 0.6; return cw * W > vw ? f0 * vw / (cw * W) : f0; };
+    const fsW = fit(vw / (W * 0.6)), fsN = fit(Math.min(vw / (W * 0.6), vh / H));
+    let top = null;
+    fs = fsN; X.panel = null; X.dockHide = false;
+    if (kind === "dock") {
+      if (vh - fsW * H >= 170) { fs = fsW; top = 2; X.panel = { x: 8, y: fsW * H + 8, w: vw - 16, h: Math.min(vh - fsW * H - 16, 320) }; }
+      else {
+        const ph = Math.round(Math.max(120, Math.min(vh * 0.40, 190)));
+        fs = Math.min(fsW, (vh - ph - 8) / 32); top = 0; X.dockHide = true;
+        X.panel = { x: 8, y: vh - ph - 6, w: vw - 16, h: ph };
+      }
+    } else if (X.touch && S.mode === "vuelo" && vh - fsN * H >= 150) top = 0;
+    rctx.font = F(fs);
     cwid = rctx.measureText("M").width || fs * 0.6;
-    if (cwid * W > vw) { fs *= vw / (cwid * W); rctx.font = "bold " + fs + 'px "Courier New", monospace'; cwid = rctx.measureText("M").width || fs * 0.6; }
     chei = fs;
-    ox = (vw - cwid * W) / 2; oy = (vh - chei * H) / 2; oyC = oy;
+    ox = (vw - cwid * W) / 2; oy = top !== null ? top : (vh - chei * H) / 2;
+  }
+  // ---- texto grande (celular)
+  function paraize(lines) {
+    const out = []; let cur = null;
+    for (const l of lines) {
+      if (l.style === "body" && l.text) {
+        if (cur) { cur.text += " " + l.text; cur.oc += l.text.length; }
+        else { cur = { text: l.text, style: "body", oc: l.text.length }; out.push(cur); }
+      } else { cur = null; out.push({ text: l.text, style: l.style || "body", oc: l.text.length }); }
+    }
+    return out;
+  }
+  function ovlSubmit(kind, o) {
+    const ps = paraize(o.lines);
+    let rem = Math.floor(o.typed);
+    ps.forEach((p) => {
+      const fr = p.oc ? Math.max(0, Math.min(1, rem / p.oc)) : 1;
+      p.rev = fr >= 1 ? p.text.length : Math.floor(fr * p.text.length);
+      rem -= p.oc;
+    });
+    X.ovl = Object.assign({ kind, paras: ps }, o);
+  }
+  function wrapPx(c, text, maxW) {
+    const words = text.split(" "), lines = [];
+    let cur = "", st = 0;
+    for (let i = 0; i < words.length; i++) {
+      const test = cur ? cur + " " + words[i] : words[i];
+      if (cur && c.measureText(test).width > maxW) { lines.push({ t: cur, s: st }); st += cur.length + 1; cur = words[i]; } else cur = test;
+    }
+    lines.push({ t: cur, s: st });
+    return lines;
+  }
+  function layoutParas(c, paras, w, f) {
+    const lh = Math.round(f * 1.3); let y = 0; const items = [];
+    paras.forEach((p, pi) => {
+      if (!p.text) { y += lh * 0.45; return; }
+      const sf = p.style === "title" ? f * 1.12 : f, bold = p.style === "title" || p.style === "head";
+      c.font = (bold ? "bold " : "") + sf + 'px "Courier New", monospace';
+      wrapPx(c, p.text, w).forEach((l) => { items.push({ pi, t: l.t, s: l.s, y, f: sf, style: p.style, bold }); y += lh; });
+    });
+    return { items, h: y };
+  }
+  function drawOvl(c) {
+    const o = X.ovl; if (!o || !X.touch) return;
+    const paper = o.kind === "paper";
+    let R;
+    if (o.kind === "dock") R = X.panel;
+    else if (paper) { const tp = 52, bar = o.buttons ? 56 : 28; R = { x: 8, y: tp, w: vw - 16, h: vh - tp - bar - 6 }; }
+    else if (vh - chei * H >= 150) R = { x: 8, y: oy + chei * H + 6, w: vw - 16, h: 130 };
+    else { const h = Math.min(150, vh * 0.38); R = { x: vw * 0.26, y: vh - h - 8, w: vw * 0.56, h }; }
+    if (!R) return;
+    c.save();
+    c.textAlign = "left"; c.textBaseline = "alphabetic";
+    c.fillStyle = paper ? o.paper : "rgba(11,7,16,0.97)"; rrect(c, R.x, R.y, R.w, R.h, 10); c.fill();
+    c.strokeStyle = paper ? "#7a4a21" : "#e0b44a"; c.lineWidth = 2; rrect(c, R.x, R.y, R.w, R.h, 10); c.stroke();
+    const pad = 12, hf = Math.max(12, Math.min(18, vh * 0.045));
+    let ty = R.y + pad, bot = R.y + R.h - pad;
+    if (o.who && o.who.nombre) {
+      c.font = "bold " + hf + 'px "Courier New", monospace'; c.fillStyle = o.who.color || "#ffd23c";
+      c.fillText(o.who.nombre, R.x + pad, ty + hf); ty += hf * 1.6;
+    }
+    bot -= 16;
+    const fmax = Math.min(24, Math.max(15, vw * 0.05));
+    let f = fmax, lay = null;
+    for (; f >= 10; f--) { lay = layoutParas(c, o.paras, R.w - pad * 2, f); if (lay.h <= bot - ty) break; }
+    const INK = "#3b2a15";
+    lay.items.forEach((it) => {
+      const p = o.paras[it.pi], shown = it.t.slice(0, Math.max(0, p.rev - it.s));
+      if (!shown) return;
+      c.font = (it.bold ? "bold " : "") + it.f + 'px "Courier New", monospace';
+      c.fillStyle = paper ? (it.style === "title" ? "#8a1f1f" : it.style === "head" ? "#7a4a21" : it.style === "sig" ? "#5a3a1a" : INK) : (o.col || "#f4f1ea");
+      let x = R.x + pad;
+      if (it.style === "title") x = R.x + (R.w - c.measureText(it.t).width) / 2;
+      else if (it.style === "sig") x = R.x + R.w - pad - c.measureText(it.t).width;
+      c.fillText(shown, x, ty + it.y + it.f);
+    });
+    // pie: pagina / pista
+    c.font = '12px "Courier New", monospace'; c.fillStyle = paper ? "#8a6a3a" : "#8a7a98";
+    if (o.foot) c.fillText(o.foot, R.x + pad, R.y + R.h - 8);
+    const hint = o.done ? o.hintDone : o.hintTyping;
+    const blink = ((S.t * 2) | 0) % 2 === 0;
+    const hs = (hint === undefined ? (o.done ? "toca para continuar" : "toca para mostrar todo") : hint) + (o.done && o.arrow && blink ? " \u25BC" : "");
+    if (hs.trim()) { c.textAlign = "right"; c.fillText(hs, R.x + R.w - pad, R.y + R.h - 8); }
+    if (o.buttons) {
+      const n = o.buttons.length, gap = 10, bh = 44, bw = Math.min(210, (vw - 16 - gap * (n - 1)) / n), x0 = (vw - (n * bw + gap * (n - 1))) / 2, by = vh - 6 - bh;
+      o.buttons.forEach((b, i) => {
+        const bx = x0 + i * (bw + gap), col = b.good ? "#6dff9a" : "#e0b44a";
+        c.fillStyle = "rgba(11,7,16,0.92)"; rrect(c, bx, by, bw, bh, 10); c.fill();
+        c.strokeStyle = col; c.lineWidth = 2; rrect(c, bx, by, bw, bh, 10); c.stroke();
+        c.font = 'bold 15px "Courier New", monospace'; c.fillStyle = col; c.textAlign = "center";
+        c.fillText(b.label, bx + bw / 2, by + bh / 2 + 5);
+        PX.push({ id: b.id, x: bx, y: by, w: bw, h: bh, round: false });
+      });
+    }
+    c.restore();
   }
   function rrect(c, x, y, w, h, r) {
     c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
@@ -2180,7 +2312,7 @@ const Room = (() => {
   }
   function draw() {
     const c = rctx;
-    oy = (X.touch && S.mode === "vuelo" && vh - chei * H >= 150) ? 0 : oyC;
+    layout(false);
     if (X.rot) c.setTransform(0, dpr, -dpr, 0, window.innerWidth * dpr, 0); else c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.clearRect(0, 0, vw, vh);
     const prog = S.mode === "in" ? S.p : 1;
@@ -2210,7 +2342,7 @@ const Room = (() => {
         setF(fg[i]); c.fillText(ch[i], ox + x * cwid + cwid / 2, oy + y * chei + chei / 2);
       }
     }
-    if (X.touch) drawTouchUI(c); else PX.length = 0;
+    if (X.touch) { drawTouchUI(c); drawOvl(c); } else PX.length = 0;
   }
   function frame(ts) {
     pending = false;
@@ -2309,7 +2441,9 @@ const Room = (() => {
     if (X.touch) { // zonas de toque de al menos 44px
       const q = loc(e), px = q.x, py = q.y;
       let best = null, bd = 1e9;
+      if (X.ovl && X.ovl.kind === "paper") return null;
       for (const b of X.buttons) {
+        if (X.dockHide && X.ovl && X.ovl.kind === "dock" && b.y0 >= 32) continue;
         let x0 = ox + b.x0 * cwid, x1 = ox + (b.x1 + 1) * cwid, y0 = oy + b.y0 * chei, y1 = oy + (b.y1 + 1) * chei;
         if (x1 - x0 < 44) { const m = (x0 + x1) / 2; x0 = m - 22; x1 = m + 22; }
         if (y1 - y0 < 44) { const m = (y0 + y1) / 2; y0 = m - 22; y1 = m + 22; }
